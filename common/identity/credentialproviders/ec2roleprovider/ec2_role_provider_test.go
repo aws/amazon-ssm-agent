@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -670,4 +671,37 @@ func TestEc2RoleProvider_CredentialSource(t *testing.T) {
 
 	// Assert
 	assert.Equal(t, CredentialSourceEC2, credentialSource)
+}
+
+func TestEC2RoleProvider_ConcurrentRetrieveAndReaders(t *testing.T) {
+	_, ec2RoleProvider := arrangeUpdateInstanceInformation(nil)
+	ec2RoleProvider.InnerProviders = &EC2InnerProviders{
+		IPRProvider:               &stubs.InnerProvider{ProviderName: IPRProviderName, Expiry: time.Now().Add(20 * time.Minute)},
+		SharedCredentialsProvider: &stubs.InnerProvider{ProviderName: "SharedCredentialsProvider"},
+		SsmEc2Provider:            &stubs.InnerProvider{ProviderName: ssmec2roleprovider.ProviderName},
+	}
+	runtimeConfigClient := &runtimeConfigMocks.IIdentityRuntimeConfigClient{}
+	runtimeConfigClient.On("GetConfigWithRetry").Return(runtimeconfig.IdentityRuntimeConfig{ShareFile: ""}, nil)
+	ec2RoleProvider.RuntimeConfigClient = runtimeConfigClient
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, err := ec2RoleProvider.Retrieve(context.Background())
+			assert.NoError(t, err)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = ec2RoleProvider.ShareFile()
+			_ = ec2RoleProvider.IsExpired()
+			_ = ec2RoleProvider.ExpiresAt()
+			_ = ec2RoleProvider.CredentialSource()
+			_ = ec2RoleProvider.RemoteExpiresAt()
+		}()
+	}
+	wg.Wait()
+
+	assert.Equal(t, CredentialSourceEC2, ec2RoleProvider.CredentialSource())
 }

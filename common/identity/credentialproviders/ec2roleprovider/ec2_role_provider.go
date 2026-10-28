@@ -43,7 +43,7 @@ type EC2RoleProvider struct {
 	InnerProviders         *EC2InnerProviders
 	Log                    log.T
 	InstanceInfo           *ssmec2roleprovider.InstanceInfo
-	mu                     sync.Mutex // guards Credentials and credentialSource
+	mu                     sync.RWMutex // guards Credentials and credentialSource
 	credentialSource       string
 	SsmEndpoint            string
 	shouldShareCredentials bool
@@ -79,6 +79,13 @@ func NewEC2RoleProvider(log log.T, innerProviders *EC2InnerProviders, instanceIn
 
 // GetInnerProvider gets the remote role provider that is currently being used for credentials
 func (p *EC2RoleProvider) GetInnerProvider() IInnerProvider {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.innerProvider()
+}
+
+// innerProvider returns the inner provider for the current credential source; callers must hold p.mu (read or write).
+func (p *EC2RoleProvider) innerProvider() IInnerProvider {
 	if p.credentialSource == CredentialSourceSSM {
 		return p.InnerProviders.SsmEc2Provider
 	}
@@ -236,6 +243,8 @@ func (p *EC2RoleProvider) updateEmptyInstanceInformation(ctx context.Context, ss
 // ShareFile is the credentials file where the agent should write shared credentials
 // Only default host management role credentials are shared across workers
 func (p *EC2RoleProvider) ShareFile() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	switch p.credentialSource {
 	case CredentialSourceSSM:
 		return appconfig.DefaultEC2SharedCredentialsFilePath
@@ -256,6 +265,8 @@ func (p *EC2RoleProvider) SharesCredentials() bool {
 
 // IsExpired wraps the IsExpired method of the current provider
 func (p *EC2RoleProvider) IsExpired() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if p.credentialSource == CredentialSourceSSM {
 		return p.InnerProviders.SharedCredentialsProvider.IsExpired()
 	}
@@ -266,6 +277,8 @@ func (p *EC2RoleProvider) IsExpired() bool {
 // ExpiresAt returns the expiry of shared credentials using shared credentials
 // and returns instance profile role provider expiry otherwise
 func (p *EC2RoleProvider) ExpiresAt() time.Time {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if p.credentialSource == CredentialSourceSSM {
 		return p.InnerProviders.SharedCredentialsProvider.ExpiresAt()
 	}
@@ -276,12 +289,14 @@ func (p *EC2RoleProvider) ExpiresAt() time.Time {
 // RemoteExpiresAt returns the expiry of the remote inner provider currently in use
 // This function is intended for use by the core module's credential refresher routine
 func (p *EC2RoleProvider) RemoteExpiresAt() time.Time {
-	return p.GetInnerProvider().ExpiresAt()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.innerProvider().ExpiresAt()
 }
 
 // CredentialSource returns the name of the current provider being used
 func (p *EC2RoleProvider) CredentialSource() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.credentialSource
 }
