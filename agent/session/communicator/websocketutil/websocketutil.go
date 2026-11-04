@@ -16,11 +16,14 @@ package websocketutil
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"time"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/log"
 	"github.com/aws/amazon-ssm-agent/agent/network"
+	mgsConfig "github.com/aws/amazon-ssm-agent/agent/session/config"
 	"github.com/gorilla/websocket"
 )
 
@@ -34,6 +37,21 @@ type IWebsocketUtil interface {
 type WebsocketUtil struct {
 	dialer *websocket.Dialer
 	log    log.T
+}
+
+// NewDialer returns the dialer for Session Manager websockets. dialTimeoutMillis bounds the connect, which Go
+// splits across resolved addresses so a dead first address fails over; 0 means no limit.
+func NewDialer(logger log.T, appConfig appconfig.SsmagentConfig, dialTimeoutMillis int64) *websocket.Dialer {
+	d := &websocket.Dialer{
+		TLSClientConfig: network.GetDefaultTLSConfig(logger, appConfig),
+		Proxy:           http.ProxyFromEnvironment,
+	}
+	if dialTimeoutMillis > 0 {
+		dialTimeout := time.Duration(dialTimeoutMillis) * time.Millisecond
+		d.HandshakeTimeout = dialTimeout + mgsConfig.WebsocketHandshakeTimeoutOffset
+		d.NetDialContext = network.LogFailedConnects(logger, (&net.Dialer{Timeout: dialTimeout, ControlContext: network.DialControl}).DialContext)
+	}
+	return d
 }
 
 // NewWebsocketUtil is the factory function for websocketutil.

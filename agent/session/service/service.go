@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -58,12 +57,11 @@ type Service interface {
 type MessageGatewayService struct {
 	context context.T
 	region  string
-	tr      *http.Transport
 	signer  *v4.Signer
 }
 
 // NewService creates a new service instance.
-func NewService(context context.T, mgsConfig appconfig.MgsConfig, connectionTimeout time.Duration) Service {
+func NewService(context context.T, mgsConfig appconfig.MgsConfig) Service {
 	log := context.Log()
 	identity := context.Identity()
 	var region *string
@@ -79,17 +77,9 @@ func NewService(context context.T, mgsConfig appconfig.MgsConfig, connectionTime
 
 	v4Signer := v4.NewSigner()
 
-	// capture Transport so we can use it to cancel requests
-	tr := network.GetDefaultTransport(log, context.AppConfig())
-	tr.DialContext = (&net.Dialer{
-		Timeout:   connectionTimeout,
-		KeepAlive: 0,
-	}).DialContext
-
 	return &MessageGatewayService{
 		context: context,
 		region:  *region,
-		tr:      tr,
 		signer:  v4Signer,
 	}
 }
@@ -114,7 +104,7 @@ var makeRestcall = func(log log.T, appConfig appconfig.SsmagentConfig, identity 
 		return nil, fmt.Errorf("failed to sign the request: %s", err)
 	}
 
-	tr := network.GetDefaultTransport(log, appConfig)
+	tr := network.WithDialTimeout(log, network.GetDefaultTransport(log, appConfig), mgsClientTimeout)
 	client := &http.Client{
 		Timeout:   mgsClientTimeout,
 		Transport: tr,

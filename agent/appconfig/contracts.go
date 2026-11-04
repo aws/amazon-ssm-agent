@@ -91,11 +91,11 @@ type AgentInfo struct {
 type MgsConfig struct {
 	Region                          string
 	Endpoint                        string
-	StopTimeoutMillis               int64
 	SessionWorkersLimit             int
 	SessionWorkerBufferLimit        int
 	DeniedPortForwardingRemoteIPs   []string
 	ControlChannelDialTimeoutMillis int64
+	DataChannelDialTimeoutMillis    int64
 }
 
 // KmsConfig represents configuration for Key Management Service

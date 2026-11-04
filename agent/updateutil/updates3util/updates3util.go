@@ -195,7 +195,7 @@ func (util *updateS3UtilImpl) GetStableVersion(stableVersionUrl string) (string,
 		if contentBytes == nil || readErr != nil {
 			util.context.Log().Infof("falling back to http download for stable version")
 			httpTimeout := 15 * time.Second
-			tr := network.GetDefaultTransport(util.context.Log(), util.context.AppConfig())
+			tr := network.WithDialTimeout(util.context.Log(), network.GetDefaultTransport(util.context.Log(), util.context.AppConfig()), httpTimeout)
 			client := &http.Client{
 				Transport: tr,
 				Timeout:   httpTimeout,

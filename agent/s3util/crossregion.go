@@ -220,12 +220,13 @@ func getBucketRegionFromSignedHeadBucketRequest(context context.T, instanceRegio
 		config.BaseEndpoint = aws.String(normalizedEndpoint)
 	}
 
+	headBucketTimeout := 10 * time.Second
 	client := s3.NewFromConfig(config, func(o *s3.Options) {
 		o.HTTPClient = &http.Client{
 			// Use the agent's default transport so proxy, TLS, and CA settings
 			// are honored instead of falling back to http.DefaultTransport.
-			Transport: network.GetDefaultTransport(log, context.AppConfig()),
-			Timeout:   10 * time.Second,
+			Transport: network.WithDialTimeout(log, network.GetDefaultTransport(log, context.AppConfig()), headBucketTimeout),
+			Timeout:   headBucketTimeout,
 			// Disable following redirects — we want the 301/307 response to extract
 			// the x-amz-bucket-region header, not follow it and amplify requests.
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {

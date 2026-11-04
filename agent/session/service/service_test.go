@@ -17,21 +17,28 @@ package service
 import (
 	"crypto/tls"
 	"encoding/xml"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/aws/amazon-ssm-agent/common/identity"
+	identitymocks "github.com/aws/amazon-ssm-agent/common/identity/mocks"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/context"
 	"github.com/aws/amazon-ssm-agent/agent/log"
 	contextmocks "github.com/aws/amazon-ssm-agent/agent/mocks/context"
 	logmocks "github.com/aws/amazon-ssm-agent/agent/mocks/log"
+	"github.com/aws/amazon-ssm-agent/agent/network/networktest"
 	mgsConfig "github.com/aws/amazon-ssm-agent/agent/session/config"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 )
+
+// realMakeRestcall is captured before other tests replace makeRestcall with stubs.
+var realMakeRestcall = makeRestcall
 
 var (
 	signer     = &v4.Signer{} // Credentials: credentials.NewStaticCredentials("AKID", "SECRET", "SESSION")
@@ -134,4 +141,19 @@ func getService() Service {
 		signer:  signer,
 		context: contextmocks.NewMockDefault(),
 	}
+}
+
+func TestRestCallDialBoundByRequestTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(httpStatusCodeCreated)
+	}))
+	defer server.Close()
+	connectAllowed := networktest.DialDeadline(t)
+
+	_, err := realMakeRestcall(logmocks.NewMockLog(), appconfig.DefaultConfig(), identitymocks.NewDefaultMockAgentIdentity(),
+		[]byte("{}"), http.MethodPost, server.URL, region, v4.NewSigner())
+
+	assert.NoError(t, err)
+	// A black-holed first address may only take its share of the request budget (GitHub #685).
+	assert.InDelta(t, mgsClientTimeout.Seconds(), connectAllowed().Seconds(), 1)
 }

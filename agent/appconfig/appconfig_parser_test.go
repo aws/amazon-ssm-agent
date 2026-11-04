@@ -14,8 +14,10 @@
 package appconfig
 
 import (
+	"bytes"
 	"fmt"
 	"io/ioutil"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -125,6 +127,71 @@ func TestDefaultValue_HibernationMaxBackoffIntervalMinutes(t *testing.T) {
 func TestDefaultValue_SessionHandshakeTimeoutSeconds(t *testing.T) {
 	agentConfig := DefaultConfig()
 	assert.Equal(t, agentConfig.Ssm.SessionHandshakeTimeoutSeconds, DefaultSessionHandshakeTimeoutSeconds)
+}
+
+func TestParserNormalisesNegativeDialTimeouts(t *testing.T) {
+	control := func(c *SsmagentConfig) *int64 { return &c.Mgs.ControlChannelDialTimeoutMillis }
+	data := func(c *SsmagentConfig) *int64 { return &c.Mgs.DataChannelDialTimeoutMillis }
+	dataWithControl90s := func(c *SsmagentConfig) *int64 {
+		c.Mgs.ControlChannelDialTimeoutMillis = 90000
+		return &c.Mgs.DataChannelDialTimeoutMillis
+	}
+	for _, tc := range []struct {
+		key      string
+		field    func(*SsmagentConfig) *int64
+		in, want int64
+		logs     string // expected reset line; "" means no line
+	}{
+		{"ControlChannelDialTimeoutMillis", control, -5, DefaultControlChannelDialTimeoutMillis, "=-5 is negative, using default 20000"},
+		{"ControlChannelDialTimeoutMillis", control, 0, 0, ""},
+		{"ControlChannelDialTimeoutMillis", control, 9000, 9000, ""},
+		{"DataChannelDialTimeoutMillis", data, -2, unsetDataChannelDialTimeoutMillis, "=-2 is negative, using the default 60000"}, // just below unset
+		{"DataChannelDialTimeoutMillis", dataWithControl90s, -3, unsetDataChannelDialTimeoutMillis, "=-3 is negative, using the default 90000"},
+		{"DataChannelDialTimeoutMillis", data, unsetDataChannelDialTimeoutMillis, unsetDataChannelDialTimeoutMillis, ""},
+		{"DataChannelDialTimeoutMillis", data, 0, 0, ""},
+		{"DataChannelDialTimeoutMillis", data, 9000, 9000, ""},
+	} {
+		var logged bytes.Buffer
+		previous := log.Writer()
+		log.SetOutput(&logged)
+		config := DefaultConfig()
+		*tc.field(&config) = tc.in
+
+		parser(&config)
+
+		log.SetOutput(previous)
+		assert.Equal(t, tc.want, *tc.field(&config), "%s=%d", tc.key, tc.in)
+		if tc.logs == "" {
+			assert.NotContains(t, logged.String(), "is negative", "%s=%d logs only when reset", tc.key, tc.in)
+		} else {
+			assert.Contains(t, logged.String(), "Mgs."+tc.key+tc.logs, "%s=%d names the value it uses", tc.key, tc.in)
+		}
+	}
+}
+
+func TestDataChannelDialTimeoutDerivesFromControl(t *testing.T) {
+	assert.Equal(t, int64(60000), DataChannelDialTimeoutMillis(DefaultConfig().Mgs), "60s with no config file")
+	controlOnly := DefaultConfig()
+	controlOnly.Mgs.ControlChannelDialTimeoutMillis = 90000
+	assert.Equal(t, int64(90000), DataChannelDialTimeoutMillis(controlOnly.Mgs), "an untouched data key follows control")
+	for _, tc := range []struct {
+		name                string
+		control, data, want int64
+	}{
+		{"defaults", DefaultControlChannelDialTimeoutMillis, unsetDataChannelDialTimeoutMillis, 60000},
+		{"larger control limit", 90000, unsetDataChannelDialTimeoutMillis, 90000},
+		{"control unbounded", 0, unsetDataChannelDialTimeoutMillis, 0},
+		{"data unbounded", DefaultControlChannelDialTimeoutMillis, 0, 0},
+		{"data set below control", 90000, 30000, 30000},
+		{"negative data parsed as unset", DefaultControlChannelDialTimeoutMillis, -5, 60000},
+	} {
+		config := DefaultConfig()
+		config.Mgs.ControlChannelDialTimeoutMillis = tc.control
+		config.Mgs.DataChannelDialTimeoutMillis = tc.data
+		parser(&config)
+
+		assert.Equal(t, tc.want, DataChannelDialTimeoutMillis(config.Mgs), tc.name)
+	}
 }
 
 func TestIdentityConsumptionOrder_InvalidConsumptionOrderValue(t *testing.T) {

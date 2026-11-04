@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/contracts"
 	"github.com/aws/amazon-ssm-agent/agent/mocks/context"
 	"github.com/aws/amazon-ssm-agent/agent/mocks/log"
@@ -35,6 +36,7 @@ import (
 	eventlogMock "github.com/aws/amazon-ssm-agent/agent/session/telemetry/mocks"
 	"github.com/aws/amazon-ssm-agent/agent/ssmconnectionchannel"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -166,14 +168,24 @@ func TestOpen_TokenMintFailed_AccessDenied(t *testing.T) {
 	mockService.AssertExpectations(t)
 }
 
-func TestOpen(t *testing.T) {
+func TestOpenUsesTheControlChannelDialLimit(t *testing.T) {
 	initializeMocks()
+	config := appconfig.DefaultConfig()
+	config.Mgs.ControlChannelDialTimeoutMillis = 7000
+	config.Mgs.DataChannelDialTimeoutMillis = 9000
+	mockContext = context.NewMockDefaultWithConfig(config)
 	controlChannel := getControlChannel()
 	createControlChannelOutput := service.CreateControlChannelOutput{TokenValue: &token}
 	mockService = &serviceMock.Service{}
 	mockService.On("CreateControlChannel", mock.Anything, mock.Anything, mock.AnythingOfType("string")).Return(&createControlChannelOutput, nil)
 	mockWsChannel = &communicatorMocks.IWebSocketChannel{}
-	mockWsChannel.On("Open", mock.Anything, mock.Anything).Return(nil)
+	// The control channel uses the shared Session Manager dialer (its own connect limit, not the data
+	// channel's, plus the handshake allowance; TLS, proxy) plus its own write buffer.
+	sharedDialerWithWriteBuffer := mock.MatchedBy(func(d *websocket.Dialer) bool {
+		return d.WriteBufferSize == mgsConfig.ControlChannelWriteBufferSizeLimit && d.TLSClientConfig != nil && d.Proxy != nil &&
+			d.NetDialContext != nil && d.HandshakeTimeout == 7*time.Second+mgsConfig.WebsocketHandshakeTimeoutOffset
+	})
+	mockWsChannel.On("Open", mock.Anything, sharedDialerWithWriteBuffer).Return(nil)
 	mockWsChannel.On("SetChannelToken", token).Return()
 	mockWsChannel.On("GetChannelToken").Return(token)
 	mockWsChannel.On("SendMessage", mock.Anything, mock.Anything, mock.Anything).Return(nil)

@@ -29,7 +29,6 @@
     "Mgs": {
         "Region": "",
         "Endpoint": "",
-        "StopTimeoutMillis" : 20000,
         "SessionWorkersLimit" : 1000,
         "DeniedPortForwardingRemoteIPs" : [
             "169.254.169.254",

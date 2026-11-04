@@ -17,8 +17,10 @@ package updates3util
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/aws/amazon-ssm-agent/agent/log"
 	contextmocks "github.com/aws/amazon-ssm-agent/agent/mocks/context"
 	logmocks "github.com/aws/amazon-ssm-agent/agent/mocks/log"
+	"github.com/aws/amazon-ssm-agent/agent/network/networktest"
 	updatemanifestmocks "github.com/aws/amazon-ssm-agent/agent/updateutil/updatemanifest/mocks"
 	identityMocks "github.com/aws/amazon-ssm-agent/common/identity/mocks"
 	"github.com/stretchr/testify/assert"
@@ -543,4 +546,29 @@ type roundTripFunc func(req *http.Request) *http.Response
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req), nil
+}
+
+func TestStableVersionFallbackDialBoundByTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "3.3.1.1")
+	}))
+	defer server.Close()
+	savedRead, savedDownload := s3FileRead, https3Download
+	defer func() { s3FileRead, https3Download = savedRead, savedDownload }()
+	s3FileRead = func(context.T, string) ([]byte, error) { return nil, fmt.Errorf("s3 read failed") }
+	https3Download = func(_ string, client *http.Client) ([]byte, error) {
+		resp, err := client.Get(server.URL)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		return io.ReadAll(resp.Body)
+	}
+	connectAllowed := networktest.DialDeadline(t)
+
+	version, err := (&updateS3UtilImpl{contextmocks.NewMockDefault()}).GetStableVersion("")
+
+	assert.NoError(t, err)
+	assert.Equal(t, "3.3.1.1", version)
+	assert.InDelta(t, 15, connectAllowed().Seconds(), 1)
 }

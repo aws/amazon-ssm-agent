@@ -113,8 +113,7 @@ func New(context context.T, messageHandler messagehandler.IMessageHandler) (inte
 		messageGatewayServiceConfig.Endpoint = fetchedEndpoint
 	}
 
-	connectionTimeout := time.Duration(messageGatewayServiceConfig.StopTimeoutMillis) * time.Millisecond
-	mgsService := service.NewService(context, messageGatewayServiceConfig, connectionTimeout)
+	mgsService := service.NewService(context, messageGatewayServiceConfig)
 	controlChannel := &controlchannel.ControlChannel{}
 	incomingAgentMessageChan := make(chan mgsContracts.AgentMessage)
 	sendReplyProp := &sendReplyProperties{

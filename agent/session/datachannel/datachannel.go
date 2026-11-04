@@ -30,9 +30,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/context"
 	"github.com/aws/amazon-ssm-agent/agent/log"
 	"github.com/aws/amazon-ssm-agent/agent/session/communicator"
+	"github.com/aws/amazon-ssm-agent/agent/session/communicator/websocketutil"
 	mgsConfig "github.com/aws/amazon-ssm-agent/agent/session/config"
 	mgsContracts "github.com/aws/amazon-ssm-agent/agent/session/contracts"
 	"github.com/aws/amazon-ssm-agent/agent/session/crypto"
@@ -201,8 +203,7 @@ func NewDataChannel(context context.T,
 		messageGatewayServiceConfig.Endpoint = fetchedEndpoint
 	}
 
-	connectionTimeout := time.Duration(messageGatewayServiceConfig.StopTimeoutMillis) * time.Millisecond
-	mgsService := service.NewService(context, messageGatewayServiceConfig, connectionTimeout)
+	mgsService := service.NewService(context, messageGatewayServiceConfig)
 
 	instanceID, err := identity.InstanceID()
 
@@ -359,7 +360,8 @@ func (dataChannel *DataChannel) SetWebSocket(context context.T,
 // Open opens the websocket connection and sends the token for service to acknowledge the connection.
 func (dataChannel *DataChannel) Open(log log.T) error {
 	// Opens websocket connection
-	if err := dataChannel.wsChannel.Open(log, nil); err != nil {
+	appCfg := dataChannel.context.AppConfig()
+	if err := dataChannel.wsChannel.Open(log, websocketutil.NewDialer(log, appCfg, appconfig.DataChannelDialTimeoutMillis(appCfg.Mgs))); err != nil {
 		return fmt.Errorf("failed to connect data channel with error: %s", err)
 	}
 

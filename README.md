@@ -217,12 +217,16 @@ To set up your own custom configuration for the agent:
 * Mgs - represents configuration for Message Gateway service
     * Region (string)
     * Endpoint (string)
-    * StopTimeoutMillis (int64)
-        * Default: 20000
     * SessionWorkersLimit (int)
         * Default: 1000
     * DeniedPortForwardingRemoteIPs ([]string)
         * Default: [ "169.254.169.254", "fd00:ec2::254", "169.254.169.253", "fd00:ec2::253", "169.254.169.123", "fd00:ec2::123", "169.254.169.250", "169.254.169.251", "fd00:ec2::250" ]
+    * ControlChannelDialTimeoutMillis (int64)
+        * Connect timeout for the Session Manager control channel websocket, shared across the resolved addresses so an unreachable one is skipped; the handshake gets 5 seconds more. 0 means no limit.
+        * Default: 20000
+    * DataChannelDialTimeoutMillis (int64)
+        * Connect timeout for each session's data channel websocket, shared across the resolved addresses so an unreachable one is skipped; the handshake gets 5 seconds more. 0 means no limit.
+        * Default: ControlChannelDialTimeoutMillis if that is larger than 60000, no limit if it is 0, otherwise 60000
 * Agent - represents metadata for amazon-ssm-agent
     * Region (string)
     * OrchestrationRootDir (string)

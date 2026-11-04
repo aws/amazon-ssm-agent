@@ -250,6 +250,14 @@ const (
 	// negative values are rejected → use default
 	DefaultControlChannelDialTimeoutMillis = 20000
 
+	// Minimum default data-channel (session) websocket dial timeout in milliseconds, used when
+	// Mgs.DataChannelDialTimeoutMillis is unset (see DataChannelDialTimeoutMillis). The data-channel token is issued
+	// before the dial and MGS accepts it for 60s. Go splits the limit across the resolved addresses, so with a dead
+	// first address of two, the live one was reached about 30s after the token was issued in testing.
+	DefaultDataChannelDialTimeoutMillis = 60000
+	// unsetDataChannelDialTimeoutMillis marks Mgs.DataChannelDialTimeoutMillis as not configured.
+	unsetDataChannelDialTimeoutMillis = -1
+
 	// PluginNameStandardStream is the name for session manager standard stream plugin aka shell.
 	PluginNameStandardStream = "Standard_Stream"
 

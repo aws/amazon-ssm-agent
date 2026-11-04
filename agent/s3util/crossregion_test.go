@@ -15,6 +15,7 @@ package s3util
 
 import (
 	"fmt"
+	"net/http/httptest"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/context"
@@ -31,6 +32,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/amazon-ssm-agent/agent/network/networktest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -663,4 +665,17 @@ func doGetResponseBodyTest(t *testing.T, mockResponses []mockReaderResponse, exp
 	actualBody, actualErr := transport.getResponseBody(response)
 	assert.Equal(t, expResult, actualBody)
 	assert.Equal(t, expErr, actualErr)
+}
+
+func TestHeadBucketDialBoundByTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(bucketRegionHeader, "us-west-2")
+	}))
+	defer server.Close()
+	connectAllowed := networktest.DialDeadline(t)
+
+	region := getBucketRegionFromSignedHeadBucketRequest(contextmocks.NewMockDefault(), "us-east-1", server.URL, "bucket-1")
+
+	assert.Equal(t, "us-west-2", region)
+	assert.InDelta(t, 10, connectAllowed().Seconds(), 1)
 }

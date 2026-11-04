@@ -103,10 +103,10 @@ func DefaultConfig() SsmagentConfig {
 	}
 	mgs := MgsConfig{
 		SessionWorkersLimit:             DefaultSessionWorkersLimit,
-		StopTimeoutMillis:               DefaultStopTimeoutMillis,
 		SessionWorkerBufferLimit:        DefaultSessionWorkerBufferLimit,
 		DeniedPortForwardingRemoteIPs:   DefaultDeniedPortForwardingRemoteIPs,
 		ControlChannelDialTimeoutMillis: DefaultControlChannelDialTimeoutMillis,
+		DataChannelDialTimeoutMillis:    unsetDataChannelDialTimeoutMillis,
 	}
 	ssm := SsmCfg{
 		HealthFrequencyMinutes:                DefaultSsmHealthFrequencyMinutes,
@@ -168,4 +168,17 @@ func DefaultConfig() SsmagentConfig {
 	}
 
 	return ssmagentCfg
+}
+
+// DataChannelDialTimeoutMillis returns the data-channel websocket dial timeout: Mgs.DataChannelDialTimeoutMillis when
+// set, otherwise the control-channel timeout raised to at least DefaultDataChannelDialTimeoutMillis, so a host that
+// raised or disabled (0) the control-channel limit gets no stricter limit for sessions.
+func DataChannelDialTimeoutMillis(mgs MgsConfig) int64 {
+	if mgs.DataChannelDialTimeoutMillis >= 0 {
+		return mgs.DataChannelDialTimeoutMillis
+	}
+	if mgs.ControlChannelDialTimeoutMillis == 0 {
+		return 0
+	}
+	return max(mgs.ControlChannelDialTimeoutMillis, DefaultDataChannelDialTimeoutMillis)
 }

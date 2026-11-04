@@ -41,6 +41,7 @@ import (
 	"github.com/aws/amazon-ssm-agent/agent/task"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -158,19 +159,48 @@ func TestNotCancelTaskOnOtherErrors(t *testing.T) {
 	testMockService.AssertExpectations(t)
 }
 
-func TestOpen(t *testing.T) {
+func TestOpenDialsWithTheDataChannelLimit(t *testing.T) {
+	for _, tc := range []struct {
+		controlMillis, dataMillis int64
+		handshake                 time.Duration
+	}{
+		{7000, -1, 60*time.Second + mgsConfig.WebsocketHandshakeTimeoutOffset}, // unset: derived default
+		{7000, 9000, 9*time.Second + mgsConfig.WebsocketHandshakeTimeoutOffset},
+		{0, -1, 0}, // unset with an unbounded control channel: no limit
+	} {
+		config := appconfig.DefaultConfig()
+		config.Mgs.ControlChannelDialTimeoutMillis = tc.controlMillis
+		config.Mgs.DataChannelDialTimeoutMillis = tc.dataMillis
+		dataChannel := getDataChannel()
+		dataChannel.context = contextmocks.NewMockDefaultWithConfig(config)
+		wsChannel := &communicatorMocks.IWebSocketChannel{}
+		dataChannel.wsChannel = wsChannel
+		dataLimitDialer := mock.MatchedBy(func(d *websocket.Dialer) bool {
+			return d != nil && d.HandshakeTimeout == tc.handshake && (d.NetDialContext != nil) == (tc.handshake > 0)
+		})
+		wsChannel.On("Open", mock.Anything, dataLimitDialer).Return(nil)
+		wsChannel.On("GetChannelToken").Return(token)
+		wsChannel.On("SendMessage", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+		// test open (includes SendMessage)
+		err := dataChannel.Open(mockLog)
+
+		assert.Nil(t, err, "control=%d data=%d", tc.controlMillis, tc.dataMillis)
+		assert.Equal(t, token, dataChannel.wsChannel.GetChannelToken())
+		wsChannel.AssertExpectations(t)
+	}
+}
+
+func TestOpenFailsWhenTheDialFails(t *testing.T) {
 	dataChannel := getDataChannel()
+	wsChannel := &communicatorMocks.IWebSocketChannel{}
+	dataChannel.wsChannel = wsChannel
+	wsChannel.On("Open", mock.Anything, mock.Anything).Return(errors.New("dial timeout"))
 
-	mockWsChannel.On("Open", mock.Anything, mock.Anything).Return(nil)
-	mockWsChannel.On("GetChannelToken").Return(token)
-	mockWsChannel.On("SendMessage", mock.Anything, mock.Anything, mock.Anything).Return(nil)
-
-	// test open (includes SendMessage)
 	err := dataChannel.Open(mockLog)
 
-	assert.Nil(t, err)
-	assert.Equal(t, token, dataChannel.wsChannel.GetChannelToken())
-	mockWsChannel.AssertExpectations(t)
+	assert.ErrorContains(t, err, "dial timeout")
+	wsChannel.AssertNotCalled(t, "SendMessage", mock.Anything, mock.Anything, mock.Anything)
 }
 
 func TestReconnect(t *testing.T) {

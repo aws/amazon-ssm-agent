@@ -15,12 +15,9 @@
 package controlchannel
 
 import (
-	gocontext "context"
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"net"
-	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,9 +26,9 @@ import (
 
 	"github.com/aws/amazon-ssm-agent/agent/context"
 	"github.com/aws/amazon-ssm-agent/agent/log"
-	"github.com/aws/amazon-ssm-agent/agent/network"
 	"github.com/aws/amazon-ssm-agent/agent/platform"
 	"github.com/aws/amazon-ssm-agent/agent/session/communicator"
+	"github.com/aws/amazon-ssm-agent/agent/session/communicator/websocketutil"
 	mgsConfig "github.com/aws/amazon-ssm-agent/agent/session/config"
 	mgsContracts "github.com/aws/amazon-ssm-agent/agent/session/contracts"
 	"github.com/aws/amazon-ssm-agent/agent/session/retry"
@@ -208,31 +205,9 @@ func (controlChannel *ControlChannel) Open(context context.T, ableToOpenMGSConne
 	log := context.Log()
 	appCfg := controlChannel.context.AppConfig()
 
-	// Build the dialer with configurable dial timeout via NetDialContext.
-	// A timeout of 0 means no timeout (pre-fix behavior / intentional opt-out).
-	// HandshakeTimeout = dialTimeout + offset (always > dial timeout when enabled),
-	// so the per-AZ connect division under Dialer.Timeout is preserved and the
-	// upgrade gets a guaranteed >= offset floor. When disabled (0), HandshakeTimeout is also 0.
-	dialTimeoutMillis := appCfg.Mgs.ControlChannelDialTimeoutMillis
-	var netDialContext func(ctx gocontext.Context, network, addr string) (net.Conn, error)
-	var handshakeTimeout time.Duration
-	if dialTimeoutMillis > 0 {
-		dialTimeout := time.Duration(dialTimeoutMillis) * time.Millisecond
-		handshakeTimeout = dialTimeout + mgsConfig.ControlChannelHandshakeTimeoutOffset
-		netDialContext = func(ctx gocontext.Context, network, addr string) (net.Conn, error) {
-			d := &net.Dialer{Timeout: dialTimeout}
-			return d.DialContext(ctx, network, addr)
-		}
-	}
-	// When dialTimeoutMillis <= 0: netDialContext = nil, handshakeTimeout = 0 (both unbounded)
-
-	controlChannelDialerInput := &websocket.Dialer{
-		TLSClientConfig:  network.GetDefaultTLSConfig(log, appCfg),
-		Proxy:            http.ProxyFromEnvironment,
-		WriteBufferSize:  mgsConfig.ControlChannelWriteBufferSizeLimit,
-		HandshakeTimeout: handshakeTimeout,
-		NetDialContext:   netDialContext,
-	}
+	// Same bounded dial as the data channel, with its own limit; only the write buffer also differs.
+	controlChannelDialerInput := websocketutil.NewDialer(log, appCfg, appCfg.Mgs.ControlChannelDialTimeoutMillis)
+	controlChannelDialerInput.WriteBufferSize = mgsConfig.ControlChannelWriteBufferSizeLimit
 	if err := controlChannel.wsChannel.Open(log, controlChannelDialerInput); err != nil {
 		if ableToOpenMGSConnection != nil {
 			atomic.StoreUint32(ableToOpenMGSConnection, 0)

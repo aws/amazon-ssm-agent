@@ -84,6 +84,13 @@ func parser(config *SsmagentConfig) {
 			config.Mgs.ControlChannelDialTimeoutMillis, DefaultControlChannelDialTimeoutMillis)
 		config.Mgs.ControlChannelDialTimeoutMillis = DefaultControlChannelDialTimeoutMillis
 	}
+	// Data-channel dial timeout: negative is treated as unset, so DataChannelDialTimeoutMillis derives it
+	if config.Mgs.DataChannelDialTimeoutMillis < unsetDataChannelDialTimeoutMillis {
+		negative := config.Mgs.DataChannelDialTimeoutMillis
+		config.Mgs.DataChannelDialTimeoutMillis = unsetDataChannelDialTimeoutMillis
+		log.Printf("appconfig: Mgs.DataChannelDialTimeoutMillis=%d is negative, using the default %d",
+			negative, DataChannelDialTimeoutMillis(config.Mgs))
+	}
 
 	config.Mds.CommandRetryLimit = getNumericValue(
 		config.Mds.CommandRetryLimit,
