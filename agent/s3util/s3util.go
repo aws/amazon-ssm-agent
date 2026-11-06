@@ -87,7 +87,10 @@ func NewAmazonS3Util(context context.T, bucketName string) (res *AmazonS3Util, e
 		log.Errorf("failed to create AmazonS3Util: %v", err)
 		return nil, err
 	}
-	client := s3.NewFromConfig(*cfg)
+	// S3 rejects uploads with no checksum to buckets with Object Lock default retention
+	client := s3.NewFromConfig(*cfg, func(o *s3.Options) {
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenSupported
+	})
 	res = &AmazonS3Util{
 		myUploader: s3manager.NewUploader(client),
 		s3Client:   client,
