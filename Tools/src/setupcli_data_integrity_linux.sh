@@ -163,7 +163,7 @@ elif [[ -x "$(command -v gpgv)" ]] || [[ -x "$(command -v sqv)" ]]; then
 
   if [[ -x "$(command -v gpgv)" ]]; then
     echo "Verifying signature of binary file using gpgv"
-    gpgv --keyring amazon-ssm-agent-keyring.gpg $sig_path $binary_path
+    gpgv --keyring ./amazon-ssm-agent-keyring.gpg $sig_path $binary_path
   else
     echo "gpg and gpgv not found, using sqv for verification"
     sqv --keyring amazon-ssm-agent-keyring.gpg $sig_path $binary_path
