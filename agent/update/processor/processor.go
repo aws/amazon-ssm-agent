@@ -795,8 +795,21 @@ func installAgent(mgr *updateManager, log log.T, version string, updateDetail *U
 		IsAsync:     false,
 		Env:         getCommandEnv(log, updateDetail.UpdateRoot),
 	}
+	// snapd refuses the install while it refreshes the agent snap; wait for both refresh kinds before each try
+	waitForSnapd := strings.Contains(mgr.Info.GetInstallScriptName(), "snap")
 	for retryCounter := 1; retryCounter <= installRetryCount; retryCounter++ {
 		updateExecutionTimeoutIfNeeded(retryCounter, defaultTimeOut, mgr.util)
+		for _, kind := range []string{"auto-refresh", "refresh"} {
+			if !waitForSnapd {
+				break
+			}
+			watch := *input
+			watch.Cmd = []string{"snap", "watch", "--last=" + kind + "?"}
+			if _, _, watchErr := mgr.util.ExeCommand(&watch); watchErr != nil {
+				log.Warnf("snap watch --last=%v? failed, installing without waiting for snapd; check `snap changes`: %v", kind, watchErr)
+				waitForSnapd = false // a failed or timed-out wait is not repeated, so the update stays well inside the 60-minute update lock
+			}
+		}
 		if retryCounter == installRetryCount {
 			log.Info("execute command and fetch error output for agent install")
 			var outBytes, errBytes *bytes.Buffer

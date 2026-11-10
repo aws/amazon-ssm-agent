@@ -22,6 +22,8 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
@@ -3063,6 +3065,70 @@ func TestInstallAgentUsingSnap_Failed(t *testing.T) {
 	assert.Equal(t, updateconstants.ExitCodeUpdateFailedDueToSnapd, exitCode)
 }
 
+var (
+	watchAutoRefresh = []string{"snap", "watch", "--last=auto-refresh?"}
+	watchRefresh     = []string{"snap", "watch", "--last=refresh?"}
+)
+
+// runInstallAgent runs installAgent for a fresh Initialized update and returns the commands it ran and the install command
+func runInstallAgent(updater *Updater, logger *logmocks.Mock) (cmds [][]string, install []string) {
+	updateDetail := createUpdateDetail(Initialized)
+	updateDetail.StdoutFileName, updateDetail.StderrFileName = "stdout", "stderr"
+	installAgent(updater.mgr, logger, updateDetail.TargetVersion, updateDetail)
+	install = strings.Fields(updateutil.InstallerFilePath(updateDetail.UpdateRoot, updateDetail.PackageName, updateDetail.TargetVersion, updater.mgr.Info.GetInstallScriptName()))
+	for _, run := range updater.mgr.util.(*utilityStub).runs {
+		cmds = append(cmds, run.Cmd)
+	}
+	return cmds, install
+}
+
+func TestSnapInstallWaitsForRefreshesBeforeEachTry(t *testing.T) {
+	logger := logmocks.NewMockLog()
+	updater := createUpdaterWithStubsForSnap(&stubControl{failExeCommand: true, passSnapWatch: true})
+
+	cmds, install := runInstallAgent(updater, logger)
+
+	try := [][]string{watchAutoRefresh, watchRefresh, install}
+	assert.Equal(t, slices.Concat(try, try, try), cmds)
+	logger.AssertNotCalled(t, "Warnf", mock.Anything, mock.Anything)
+	// each watch runs with the install's settings (log, output files, work dir, env), only Cmd differs
+	runs := updater.mgr.util.(*utilityStub).runs
+	for _, run := range runs {
+		run.Cmd = runs[2].Cmd // runs[2] is the first install
+		assert.Equal(t, runs[2], run)
+	}
+}
+
+func TestSnapWatchFailureWarnsOnceAndStopsWaiting(t *testing.T) {
+	logger := logmocks.NewMockLog()
+	updater := createUpdaterWithStubsForSnap(&stubControl{failExeCommand: true})
+
+	cmds, install := runInstallAgent(updater, logger)
+
+	assert.Equal(t, [][]string{watchAutoRefresh, install, install, install}, cmds)
+	logger.AssertNumberOfCalls(t, "Warnf", 1)
+	logger.AssertCalled(t, "Warnf", mock.Anything, mock.MatchedBy(func(params []interface{}) bool { return params[0] == "auto-refresh" && params[1] != nil }))
+}
+
+func TestSecondSnapWatchFailureStopsWaiting(t *testing.T) {
+	logger := logmocks.NewMockLog()
+	updater := createUpdaterWithStubsForSnap(&stubControl{failExeCommand: true, passSnapWatch: true, failSnapWatch: watchRefresh[2]})
+
+	cmds, install := runInstallAgent(updater, logger)
+
+	assert.Equal(t, [][]string{watchAutoRefresh, watchRefresh, install, install, install}, cmds)
+	logger.AssertNumberOfCalls(t, "Warnf", 1)
+	logger.AssertCalled(t, "Warnf", mock.Anything, mock.MatchedBy(func(params []interface{}) bool { return params[0] == "refresh" }))
+}
+
+func TestNonSnapInstallRunsNoSnapWatch(t *testing.T) {
+	updater := createUpdaterStubs(&stubControl{})
+
+	cmds, install := runInstallAgent(updater, logmocks.NewMockLog())
+
+	assert.Equal(t, [][]string{install}, cmds)
+}
+
 func TestDownloadAndUnzipArtifact(t *testing.T) {
 	// setup
 	var logger = logmocks.NewMockLog()
@@ -3161,6 +3227,8 @@ type stubControl struct {
 	serviceIsRunning               bool
 	failExeCommand                 bool
 	failExeCommandExitCode         updateconstants.UpdateScriptExitCode
+	passSnapWatch                  bool   // snap watch succeeds even when failExeCommand is set
+	failSnapWatch                  string // with passSnapWatch, the snap watch argument that still fails
 	waitForServiceVersion          string
 	versionErrorCode               updateconstants.ErrorCode
 }
@@ -3172,6 +3240,7 @@ func (s *stubControl) getWaitForServiceVersion() string {
 type utilityStub struct {
 	updateutil.Utility
 	controller *stubControl
+	runs       []updateutil.CommandExecutionSettings // settings of every ExeCommand and ExecCommandWithOutput call, in order
 }
 
 func (u *utilityStub) CreateUpdateDownloadFolder() (folder string, err error) {
@@ -3182,13 +3251,16 @@ func (u *utilityStub) CreateUpdateDownloadFolder() (folder string, err error) {
 }
 
 func (u *utilityStub) ExeCommand(commandExecSettings *updateutil.CommandExecutionSettings) (pid int, exitCode updateconstants.UpdateScriptExitCode, err error) {
-	if u.controller.failExeCommand {
+	u.runs = append(u.runs, *commandExecSettings)
+	isPassingWatch := commandExecSettings.Cmd[0] == "snap" && commandExecSettings.Cmd[2] != u.controller.failSnapWatch
+	if u.controller.failExeCommand && !(u.controller.passSnapWatch && isPassingWatch) {
 		return -1, u.controller.failExeCommandExitCode, fmt.Errorf("failed run script")
 	}
 	return 1, -1, nil
 }
 
 func (u *utilityStub) ExecCommandWithOutput(commandExecSettings *updateutil.CommandExecutionSettings) (pid int, exitCode updateconstants.UpdateScriptExitCode, stdoutBytes *bytes.Buffer, errorBytes *bytes.Buffer, cmdErr error) {
+	u.runs = append(u.runs, *commandExecSettings)
 	var outBytes bytes.Buffer
 	var errBytes bytes.Buffer
 
