@@ -75,3 +75,24 @@ func TestIsPrivilegedAccessOnly_RootOwnedGroupWritable(t *testing.T) {
 	}
 	// If /tmp has unusual ownership, just skip
 }
+
+// TestRemoveSymlinks checks every symlink is deleted and regular files are kept.
+func TestRemoveSymlinks(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	assert.NoError(t, os.MkdirAll(filepath.Join(root, "sub"), 0755))
+	assert.NoError(t, os.WriteFile(filepath.Join(root, "sub", "keep.txt"), []byte("x"), 0644))
+	assert.NoError(t, os.Symlink(outside, filepath.Join(root, "esc")))
+	assert.NoError(t, os.Symlink(filepath.Join(outside, "missing"), filepath.Join(root, "sub", "dangling")))
+
+	removed, err := RemoveSymlinks(root)
+	assert.NoError(t, err)
+	assert.ElementsMatch(t, []string{filepath.Join(root, "esc"), filepath.Join(root, "sub", "dangling")}, removed)
+
+	_, err = os.Lstat(filepath.Join(root, "esc"))
+	assert.True(t, os.IsNotExist(err))
+	_, err = os.Lstat(filepath.Join(root, "sub", "dangling"))
+	assert.True(t, os.IsNotExist(err))
+	assert.FileExists(t, filepath.Join(root, "sub", "keep.txt"))
+	assert.DirExists(t, outside)
+}

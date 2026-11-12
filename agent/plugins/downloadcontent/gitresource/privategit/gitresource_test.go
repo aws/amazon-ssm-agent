@@ -232,6 +232,7 @@ func TestGitResource_DownloadRemoteResource(t *testing.T) {
 
 	collectFilesAndRebaseFunction = CollectFilesAndRebaseTest
 	moveFilesFunction = MoveFilesTest
+	removeSymlinksFunction = func(string) ([]string, error) { return nil, nil }
 
 	gitHandlerMock := handlermock.GitHandlerMock{}
 	gitHandlerMock.On("GetAuthMethod", logMock).Return(authMethod, nil).Once()
@@ -253,4 +254,5 @@ func TestGitResource_DownloadRemoteResource(t *testing.T) {
 
 	collectFilesAndRebaseFunction = fileutil.CollectFilesAndRebase
 	moveFilesFunction = fileutil.MoveFiles
+	removeSymlinksFunction = fileutil.RemoveSymlinks
 }

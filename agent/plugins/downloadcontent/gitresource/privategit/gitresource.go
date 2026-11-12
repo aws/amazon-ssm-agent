@@ -18,6 +18,7 @@ package privategit
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/context"
@@ -34,6 +35,7 @@ import (
 
 var collectFilesAndRebaseFunction = fileutil.CollectFilesAndRebase
 var moveFilesFunction = fileutil.MoveFiles
+var removeSymlinksFunction = fileutil.RemoveSymlinks
 
 // GitResource represents a git repository
 type GitResource struct {
@@ -122,6 +124,16 @@ func (resource *GitResource) DownloadRemoteResource(fileSystem filemanager.FileS
 
 	if err := resource.Handler.PerformCheckout(core.NewGitRepository(repository)); err != nil {
 		return err, nil
+	}
+
+	// Drop symlinks from the repo so a later step can't write through them.
+	removedLinks, err := removeSymlinksFunction(tempCloneDir)
+	if err != nil {
+		return fmt.Errorf("Cannot remove symlinks from cloned repository: %v", err), nil
+	}
+	for _, link := range removedLinks {
+		relPath, _ := filepath.Rel(tempCloneDir, link)
+		log.Warnf("Skipping symlink, not downloading %v", relPath)
 	}
 
 	result = &remoteresource.DownloadResult{}

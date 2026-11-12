@@ -390,6 +390,23 @@ func isUnderDir(childPath, parentDirPath string) bool {
 	return strings.HasPrefix(filepath.Clean(childPath)+string(filepath.Separator), filepath.Clean(parentDirPath)+string(filepath.Separator))
 }
 
+// RemoveSymlinks deletes all symlinks under dir and returns their paths.
+func RemoveSymlinks(dir string) (removed []string, err error) {
+	err = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			removed = append(removed, path)
+		}
+		return nil
+	})
+	return removed, err
+}
+
 // Unzip unzips the installation package (using platform agnostic zip functionality)
 // For platform specific implementation that uses tar.gz on Linux, use Uncompress
 func Unzip(src, dest string) error {
