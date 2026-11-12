@@ -718,14 +718,28 @@ func (p *ShellPlugin) uploadShellSessionLogsToS3(log log.T, s3UploaderUtil s3uti
 
 	log.Debugf("Preparing to upload session logs to S3 bucket %s and prefix %s", config.OutputS3BucketName, s3KeyPrefix)
 
+	// The unprocessed log is the exact record of the session output and keeps
+	// the session's usual key.
+	if err := s3UploaderUtil.S3Upload(log, config.OutputS3BucketName, s3KeyPrefix, p.logger.logFilePath); err != nil {
+		log.Errorf("Failed to upload shell session logs to S3: %s", err)
+	}
+
 	processedFileLog, err := p.processLogFile(log, p.logger.logFilePath)
 	if err != nil {
 		log.Errorf("Failed to processed shell session logs ansi code: %s", err)
+		return
 	}
 
-	if err := s3UploaderUtil.S3Upload(log, config.OutputS3BucketName, s3KeyPrefix, processedFileLog); err != nil {
-		log.Errorf("Failed to upload shell session logs to S3: %s", err)
+	processedKey := processedLogS3Key(s3KeyPrefix)
+	if err := s3UploaderUtil.S3Upload(log, config.OutputS3BucketName, processedKey, processedFileLog); err != nil {
+		log.Errorf("Failed to upload processed shell session logs to S3: %s", err)
 	}
+}
+
+// processedLogS3Key returns the S3 key for the ANSI-processed log:
+// "<session>.log" becomes "<session>-processed.log".
+func processedLogS3Key(key string) string {
+	return strings.TrimSuffix(key, mgsConfig.LogFileExtension) + "-processed" + mgsConfig.LogFileExtension
 }
 
 // Set up go routine to write command output to data channel

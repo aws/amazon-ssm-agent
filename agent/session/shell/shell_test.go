@@ -864,3 +864,46 @@ func (suite *ShellTestSuite) TestProcessLogFile() {
 	suite.Contains(string(processedContent), "Hello World")
 	suite.NotContains(string(processedContent), "\x1b[31m")
 }
+
+// Test the unprocessed log keeps the session key and the processed log is uploaded next to it
+func (suite *ShellTestSuite) TestUploadShellSessionLogsToS3UploadsBothLogs() {
+	sourceFile := "test_upload_source.log"
+	processedFile := "test_upload_sourceProcessed.log"
+	err := os.WriteFile(sourceFile, []byte("Hello \x1b[31mWorld\x1b[0m\n"), 0644)
+	suite.NoError(err)
+	defer func() {
+		os.Remove(sourceFile)
+		os.Remove(processedFile)
+	}()
+
+	plugin := &ShellPlugin{context: suite.mockContext}
+	plugin.logger.logFilePath = sourceFile
+	mockS3 := new(s3util.MockS3Uploader)
+	mockS3.On("S3Upload", "bucket", "prefix/session-id.log", sourceFile).Return(nil).Once()
+	mockS3.On("S3Upload", "bucket", "prefix/session-id-processed.log", processedFile).Return(nil).Once()
+
+	config := contracts.Configuration{OutputS3BucketName: "bucket"}
+	plugin.uploadShellSessionLogsToS3(suite.mockLog, mockS3, config, "prefix/session-id.log")
+
+	mockS3.AssertExpectations(suite.T())
+}
+
+// Test only the unprocessed log is uploaded, under the usual key, when processing fails
+func (suite *ShellTestSuite) TestUploadShellSessionLogsToS3ProcessingFails() {
+	sourceFile := "test_missing_source.log"
+	plugin := &ShellPlugin{context: suite.mockContext}
+	plugin.logger.logFilePath = sourceFile
+	mockS3 := new(s3util.MockS3Uploader)
+	mockS3.On("S3Upload", "bucket", "session-id.log", sourceFile).Return(nil).Once()
+
+	config := contracts.Configuration{OutputS3BucketName: "bucket"}
+	plugin.uploadShellSessionLogsToS3(suite.mockLog, mockS3, config, "session-id.log")
+
+	mockS3.AssertExpectations(suite.T())
+	mockS3.AssertNumberOfCalls(suite.T(), "S3Upload", 1)
+}
+
+func (suite *ShellTestSuite) TestProcessedLogS3Key() {
+	suite.Equal("session-id-processed.log", processedLogS3Key("session-id.log"))
+	suite.Equal("a/b/session-id-processed.log", processedLogS3Key("a/b/session-id.log"))
+}
