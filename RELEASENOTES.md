@@ -1,5 +1,18 @@
 Latest
 ===============
+- Improve connection reliability when a network address is unreachable
+- Fix a concurrency issue when reading EC2 instance role credentials
+- Fix signature verification in the install script on some Linux systems
+- Fix symbolic link handling in aws:downloadContent for Git sources
+- Fix S3 uploads failing for buckets with Object Lock enabled
+- Upload both the original and the processed session logs to S3
+- Improve agent snap installation reliability during snap refreshes
+- Update Greengrass component version to 1.3.6
+- Update the C toolchain to restore arm64 v8 compatibility (revised)
+- Install the new MSI product before removing the prior product during Windows updates
+
+3.3.5828.0
+===============
 - Add sqv fallthrough to binary data-integrity check in setupcli
 - Allow IMDS recovery during EC2 live updates
 - Bump golang.org/x/net from v0.60.0 to v0.62.0
