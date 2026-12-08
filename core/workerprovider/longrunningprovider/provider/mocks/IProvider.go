@@ -3,6 +3,8 @@
 package mocks
 
 import (
+	"time"
+
 	message "github.com/aws/amazon-ssm-agent/common/message"
 	mock "github.com/stretchr/testify/mock"
 
@@ -27,4 +29,32 @@ func (_m *IProvider) Start(_a0 map[string]*model.WorkerConfig, _a1 []*message.Me
 // KillAllWorkerProcesses provides a mock function
 func (_m *IProvider) KillAllWorkerProcesses() {
 	_m.Called()
+}
+
+// RunningWorkerProcessCount provides a mock function with given fields: _a0
+func (_m *IProvider) RunningWorkerProcessCount(_a0 map[string]*model.WorkerConfig) int {
+	ret := _m.Called(_a0)
+
+	var r0 int
+	if rf, ok := ret.Get(0).(func(map[string]*model.WorkerConfig) int); ok {
+		r0 = rf(_a0)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+
+	return r0
+}
+
+// WaitForWorkersToExit provides a mock function with given fields: timeout
+func (_m *IProvider) WaitForWorkersToExit(timeout time.Duration) bool {
+	ret := _m.Called(timeout)
+
+	var r0 bool
+	if rf, ok := ret.Get(0).(func(time.Duration) bool); ok {
+		r0 = rf(timeout)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+
+	return r0
 }

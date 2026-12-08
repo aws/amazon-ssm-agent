@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/aws/amazon-ssm-agent/agent/log"
 	logmocks "github.com/aws/amazon-ssm-agent/agent/mocks/log"
@@ -158,6 +159,22 @@ func (suite *WorkerProviderTestSuite) TestKillAllWorkerProcesses_Success() {
 	assert.Equal(suite.T(), len(worker.Processes), 0)
 }
 
+// A child that has exited is already reaped, so its pid may have been reused: it must not be signalled.
+func (suite *WorkerProviderTestSuite) TestKillAllWorkerProcesses_SkipsExitedChild() {
+	exited := make(chan struct{})
+	close(exited)
+	suite.provider.workerPool[model.SSMAgentWorkerName] = &model.Worker{
+		Name:      model.SSMAgentWorkerName,
+		Config:    &model.WorkerConfig{},
+		Processes: map[int]*model.Process{12: {Pid: 12, Status: model.Active, Exited: exited}},
+	}
+
+	suite.provider.KillAllWorkerProcesses()
+
+	suite.exec.AssertNotCalled(suite.T(), "Kill", mock.Anything)
+	assert.Empty(suite.T(), suite.provider.workerPool[model.SSMAgentWorkerName].Processes)
+}
+
 func (suite *WorkerProviderTestSuite) TestKillAllWorkerProcesses_Failure() {
 
 	successPid := 10
@@ -286,4 +303,64 @@ func (suite *WorkerProviderTestSuite) TestTerminateOrphanSsmAgentWorker_Fail() {
 
 	suite.provider.terminateOrphanSsmAgentWorker()
 	suite.exec.AssertExpectations(suite.T())
+}
+
+func (suite *WorkerProviderTestSuite) TestRunningWorkerProcessCount() {
+	configs := map[string]*model.WorkerConfig{suite.config.Name: {Name: suite.config.Name, BinaryName: "ssm-agent-worker"}}
+	processes := []executor.OsProcess{
+		{Pid: 10, Executable: "ssm-agent-worker", State: "S"},
+		{Pid: 11, Executable: "ssm-agent-worker", State: "Z"},
+		{Pid: 12, Executable: "amazon-ssm-agent", State: "S"},
+	}
+	suite.exec.On("Processes").Return(processes, nil).Once()
+	assert.Equal(suite.T(), 1, suite.provider.RunningWorkerProcessCount(configs))
+
+	suite.exec.On("Processes").Return(nil, errors.New("no proc")).Once()
+	assert.Equal(suite.T(), -1, suite.provider.RunningWorkerProcessCount(configs))
+}
+
+func (suite *WorkerProviderTestSuite) TestWaitForWorkersToExit_ChildExits() {
+	exited := make(chan struct{})
+	suite.provider.workerPool[suite.config.Name] = &model.Worker{
+		Name:      suite.config.Name,
+		Processes: map[int]*model.Process{1000: {Pid: 1000, Status: model.Active, Exited: exited}},
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(exited)
+	}()
+
+	start := time.Now()
+	assert.True(suite.T(), suite.provider.WaitForWorkersToExit(5*time.Second))
+	assert.Less(suite.T(), time.Since(start), time.Second)
+	suite.exec.AssertNotCalled(suite.T(), "IsPidRunning", mock.Anything)
+}
+
+func (suite *WorkerProviderTestSuite) TestWaitForWorkersToExit_ChildTimesOut() {
+	suite.provider.workerPool[suite.config.Name] = &model.Worker{
+		Name:      suite.config.Name,
+		Processes: map[int]*model.Process{1000: {Pid: 1000, Status: model.Active, Exited: make(chan struct{})}},
+	}
+
+	start := time.Now()
+	assert.False(suite.T(), suite.provider.WaitForWorkersToExit(100*time.Millisecond))
+	assert.GreaterOrEqual(suite.T(), time.Since(start), 100*time.Millisecond)
+}
+
+func (suite *WorkerProviderTestSuite) TestWaitForWorkersToExit_AdoptedProcessPolled() {
+	suite.provider.workerPool[suite.config.Name] = &model.Worker{
+		Name:      suite.config.Name,
+		Processes: map[int]*model.Process{1000: {Pid: 1000, Status: model.Active}},
+	}
+	suite.exec.On("IsPidRunning", 1000).Return(true, nil).Twice()
+	suite.exec.On("IsPidRunning", 1000).Return(false, nil).Once()
+
+	assert.True(suite.T(), suite.provider.WaitForWorkersToExit(5*time.Second))
+	suite.exec.AssertExpectations(suite.T())
+}
+
+func (suite *WorkerProviderTestSuite) TestWaitForWorkersToExit_NoWorkers() {
+	start := time.Now()
+	assert.True(suite.T(), suite.provider.WaitForWorkersToExit(5*time.Second))
+	assert.Less(suite.T(), time.Since(start), 100*time.Millisecond)
 }
