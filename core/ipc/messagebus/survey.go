@@ -36,6 +36,7 @@ const (
 type IMessageBus interface {
 	Start() error
 	SendSurveyMessage(survey *message.Message) ([]*message.Message, error)
+	SendSurveyMessageExpecting(survey *message.Message, expected int) ([]*message.Message, error)
 	Stop()
 }
 
@@ -85,8 +86,20 @@ func (bus *MessageBus) Start() error {
 	return nil
 }
 
-// SendSurveyMessage sends the health or termination survey message
+// SendSurveyMessage sends the health or termination survey message and collects responses until the
+// survey deadline expires.
 func (bus *MessageBus) SendSurveyMessage(survey *message.Message) ([]*message.Message, error) {
+	return bus.SendSurveyMessageExpecting(survey, -1)
+}
+
+// SendSurveyMessageExpecting sends the health or termination survey message and collects responses
+// until expected responses have arrived or the survey deadline expires, whichever comes first.
+// expected < 0 means the number of respondents is unknown: wait for the deadline.
+// expected == 0 sends the message without waiting for any response.
+//
+// The survey protocol cannot tell how many respondents there are, so without a count every survey
+// costs the full deadline even when every worker answered within milliseconds.
+func (bus *MessageBus) SendSurveyMessageExpecting(survey *message.Message, expected int) ([]*message.Message, error) {
 	logger := bus.context.Log()
 	defer func() {
 		if msg := recover(); msg != nil {
@@ -122,7 +135,7 @@ func (bus *MessageBus) SendSurveyMessage(survey *message.Message) ([]*message.Me
 	}
 
 	var results []*message.Message
-	for {
+	for expected != 0 {
 		var result *message.Message
 		msg, err := bus.surveyChannels[survey.Topic].Recv()
 		if err != nil {
@@ -136,6 +149,9 @@ func (bus *MessageBus) SendSurveyMessage(survey *message.Message) ([]*message.Me
 		}
 		logger.Debugf("unmarshal channel response: %v", result)
 		results = append(results, result)
+		if expected > 0 && len(results) >= expected {
+			break
+		}
 	}
 
 	logger.Debugf("Survey completed")
