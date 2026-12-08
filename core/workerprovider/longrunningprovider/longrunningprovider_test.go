@@ -76,7 +76,6 @@ func (suite *LongRunningProviderTestSuite) SetupTest() {
 	result, _ := message.CreateHealthResult(model.SSMAgentWorkerName, message.LongRunning, 1)
 	suite.pingResults = []*message.Message{result}
 
-	sleep = func(duration time.Duration) {}
 }
 
 // Execute the test suite
@@ -86,12 +85,40 @@ func TestLongRunningProviderTestSuite(t *testing.T) {
 
 func (suite *LongRunningProviderTestSuite) TestStartWorkers_Successful() {
 	suite.workerDiscover.On("FindWorkerConfigs").Return(suite.configs)
-	suite.messageBus.On("SendSurveyMessage", mock.Anything).Return(suite.pingResults, errors.New("mocked survey message error"))
+	suite.workerProvider.On("RunningWorkerProcessCount", suite.configs).Return(1)
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, 1).Return(suite.pingResults, errors.New("mocked survey message error"))
 	suite.workerProvider.On("Start", suite.configs, suite.pingResults).Return(nil)
 
 	suite.container.Start()
 
 	suite.workerDiscover.AssertExpectations(suite.T())
+	suite.messageBus.AssertExpectations(suite.T())
+	suite.workerProvider.AssertExpectations(suite.T())
+}
+
+// With no worker process running there is nobody to answer a health ping: skip the survey, which
+// would otherwise wait out its deadline before the worker is started.
+func (suite *LongRunningProviderTestSuite) TestStartWorkers_NoRunningWorker_SkipsHealthPing() {
+	suite.workerDiscover.On("FindWorkerConfigs").Return(suite.configs)
+	suite.workerProvider.On("RunningWorkerProcessCount", suite.configs).Return(0)
+	suite.workerProvider.On("Start", suite.configs, []*message.Message(nil)).Return(nil)
+
+	suite.container.Start()
+
+	suite.messageBus.AssertNotCalled(suite.T(), "SendSurveyMessage", mock.Anything)
+	suite.messageBus.AssertNotCalled(suite.T(), "SendSurveyMessageExpecting", mock.Anything, mock.Anything)
+	suite.workerProvider.AssertExpectations(suite.T())
+}
+
+// If the process tree cannot be read, fall back to a survey that waits for its deadline.
+func (suite *LongRunningProviderTestSuite) TestStartWorkers_UnknownWorkerCount_FullSurvey() {
+	suite.workerDiscover.On("FindWorkerConfigs").Return(suite.configs)
+	suite.workerProvider.On("RunningWorkerProcessCount", suite.configs).Return(-1)
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, -1).Return(suite.pingResults, nil)
+	suite.workerProvider.On("Start", suite.configs, suite.pingResults).Return(nil)
+
+	suite.container.Start()
+
 	suite.messageBus.AssertExpectations(suite.T())
 	suite.workerProvider.AssertExpectations(suite.T())
 }
@@ -122,7 +149,8 @@ func (suite *LongRunningProviderTestSuite) TestStopWorker_FailureSendSurvey() {
 	getPpid = func() int {
 		return 1
 	}
-	suite.messageBus.On("SendSurveyMessage", mock.Anything).Return(nil, fmt.Errorf("SomeError")).Once()
+	suite.workerProvider.On("WaitForWorkersToExit", reboot.HardStopTimeout).Return(true).Once()
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, 0).Return(nil, fmt.Errorf("SomeError")).Once()
 	suite.messageBus.On("Stop").Return().Once()
 
 	suite.container.Stop(reboot.StopTypeHardStop)
@@ -142,7 +170,8 @@ func (suite *LongRunningProviderTestSuite) TestStopWorker_SuccessSendSurvey() {
 	getPpid = func() int {
 		return 1
 	}
-	suite.messageBus.On("SendSurveyMessage", mock.Anything).Return(response, nil).Once()
+	suite.workerProvider.On("WaitForWorkersToExit", reboot.HardStopTimeout).Return(true).Once()
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, 0).Return(response, nil).Once()
 	suite.messageBus.On("Stop").Return().Once()
 	suite.workerProvider.AssertNotCalled(suite.T(), "KillAllWorkerProcesses")
 
@@ -158,7 +187,8 @@ func (suite *LongRunningProviderTestSuite) TestStopWorker_ParentProcessZero() {
 		return 0
 	}
 
-	suite.messageBus.On("SendSurveyMessage", mock.Anything).Return([]*message.Message{}, nil).Once()
+	suite.workerProvider.On("WaitForWorkersToExit", reboot.HardStopTimeout).Return(true).Once()
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, 0).Return([]*message.Message{}, nil).Once()
 	suite.messageBus.On("Stop").Return().Once()
 	suite.workerProvider.On("KillAllWorkerProcesses").Return().Once()
 
@@ -169,6 +199,24 @@ func (suite *LongRunningProviderTestSuite) TestStopWorker_ParentProcessZero() {
 
 	assert.True(suite.T(), <-suite.container.stopWorkerMonitor)
 
+}
+
+// Stop must return once the workers have exited, not after a fixed HardStopTimeout.
+func (suite *LongRunningProviderTestSuite) TestStopWorker_ReturnsWhenWorkersExit() {
+	getPpid = func() int {
+		return 1
+	}
+	suite.messageBus.On("SendSurveyMessageExpecting", mock.Anything, 0).Return([]*message.Message(nil), nil).Once()
+	suite.messageBus.On("Stop").Return().Once()
+	suite.workerProvider.On("WaitForWorkersToExit", reboot.HardStopTimeout).Return(true).Once()
+
+	start := time.Now()
+	suite.container.Stop(reboot.StopTypeHardStop)
+
+	assert.Less(suite.T(), time.Since(start), time.Second, "stop must not sleep once the workers are gone")
+	suite.messageBus.AssertExpectations(suite.T())
+	suite.workerProvider.AssertExpectations(suite.T())
+	assert.True(suite.T(), <-suite.container.stopWorkerMonitor)
 }
 
 func createStandardSSMAgentWorkers() map[string]*model.WorkerConfig {
