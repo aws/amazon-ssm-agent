@@ -140,6 +140,55 @@ func (suite *MessageBusTestSuite) TestSendSurveyMessage_Successful() {
 	}
 }
 
+// With the number of respondents known, the survey returns as soon as they have all answered,
+// without another Recv that would block until the survey deadline.
+func (suite *MessageBusTestSuite) TestSendSurveyMessageExpecting_ReturnsAfterExpectedResponses() {
+	healthResult, _ := message.CreateHealthResult(workerName, workerType, pid)
+	resultString, _ := json.Marshal(healthResult)
+
+	suite.mockHealthChannel.On("IsChannelInitialized").Return(true)
+	suite.mockHealthChannel.On("Send", mock.Anything).Return(nil)
+	suite.mockHealthChannel.On("Recv").Return(resultString, nil).Once()
+
+	surveyMsg := &message.Message{SchemaVersion: 1, Topic: message.GetWorkerHealthRequest}
+	results, err := suite.messageBus.SendSurveyMessageExpecting(surveyMsg, 1)
+
+	assert.Nil(suite.T(), err)
+	assert.Len(suite.T(), results, 1)
+	suite.mockHealthChannel.AssertNumberOfCalls(suite.T(), "Recv", 1)
+}
+
+// Fewer responses than expected: keep receiving until the deadline (Recv error), as before.
+func (suite *MessageBusTestSuite) TestSendSurveyMessageExpecting_WaitsForDeadlineWhenShort() {
+	healthResult, _ := message.CreateHealthResult(workerName, workerType, pid)
+	resultString, _ := json.Marshal(healthResult)
+
+	suite.mockHealthChannel.On("IsChannelInitialized").Return(true)
+	suite.mockHealthChannel.On("Send", mock.Anything).Return(nil)
+	suite.mockHealthChannel.On("Recv").Return(resultString, nil).Once()
+	suite.mockHealthChannel.On("Recv").Return(nil, errors.New("deadline")).Once()
+
+	surveyMsg := &message.Message{SchemaVersion: 1, Topic: message.GetWorkerHealthRequest}
+	results, err := suite.messageBus.SendSurveyMessageExpecting(surveyMsg, 2)
+
+	assert.Nil(suite.T(), err)
+	assert.Len(suite.T(), results, 1)
+	suite.mockHealthChannel.AssertNumberOfCalls(suite.T(), "Recv", 2)
+}
+
+// expected == 0: send only, no Recv at all.
+func (suite *MessageBusTestSuite) TestSendSurveyMessageExpecting_ZeroSendsWithoutWaiting() {
+	suite.mockHealthChannel.On("IsChannelInitialized").Return(true)
+	suite.mockHealthChannel.On("Send", mock.Anything).Return(nil)
+
+	surveyMsg := &message.Message{SchemaVersion: 1, Topic: message.GetWorkerHealthRequest}
+	results, err := suite.messageBus.SendSurveyMessageExpecting(surveyMsg, 0)
+
+	assert.Nil(suite.T(), err)
+	assert.Empty(suite.T(), results)
+	suite.mockHealthChannel.AssertNotCalled(suite.T(), "Recv")
+}
+
 func (suite *MessageBusTestSuite) TestSendSurveyMessage_Fail() {
 	resultString := "can not deserialize"
 

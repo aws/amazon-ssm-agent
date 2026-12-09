@@ -87,9 +87,12 @@ type RunCommandService struct {
 	orchestrationRootDir string
 	messagePollJob       *scheduler.Job
 	messagePollWaitGroup *sync.WaitGroup
-	sendReplyJob         *scheduler.Job
-	processorStopPolicy  *sdkutil.StopPolicy
-	processor            processor.Processor
+	// stopPolling is closed by stop() so that a poll loop sleeping between polls returns at once
+	// instead of finishing its sleep (up to 2.5 s) while the module stop waits for it.
+	stopPolling         chan struct{}
+	sendReplyJob        *scheduler.Job
+	processorStopPolicy *sdkutil.StopPolicy
+	processor           processor.Processor
 }
 
 // NewOfflineService initialize a new offline command document processor

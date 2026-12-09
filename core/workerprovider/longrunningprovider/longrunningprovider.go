@@ -48,7 +48,6 @@ type IContainer interface {
 }
 
 var getPpid = os.Getppid
-var sleep = time.Sleep
 
 // prepareShutdownTimeout bounds how long PrepareShutdown will block the SCM preshutdown window.
 // Comfortably above the 1s survey deadline a healthy channel needs, and well below the 10s the SCM
@@ -90,12 +89,16 @@ func (container *WorkerContainer) Start() {
 	// find worker configs
 	configs := container.workerDiscover.FindWorkerConfigs()
 
-	// request workers to ping back health
-	healthRequest := message.CreateHealthRequest()
-	pingResults, err := container.messageBus.SendSurveyMessage(healthRequest)
-
-	if err != nil {
-		logger.Errorf("failed to request worker health ping %s", err)
+	// Request already running workers (orphans of a previous agent) to ping back health. With none
+	// in the process tree there is nobody to answer, and the survey would only wait out its deadline.
+	if running := container.workerProvider.RunningWorkerProcessCount(configs); running == 0 {
+		logger.Debugf("No worker process running, skipping worker health ping")
+	} else {
+		var err error
+		healthRequest := message.CreateHealthRequest()
+		if pingResults, err = container.messageBus.SendSurveyMessageExpecting(healthRequest, running); err != nil {
+			logger.Errorf("failed to request worker health ping %s", err)
+		}
 	}
 
 	container.workerProvider.Start(configs, pingResults)
@@ -190,17 +193,23 @@ func (container *WorkerContainer) Stop(stopType reboot.StopType) {
 
 	container.stopWorkerMonitor <- true
 
+	// Ask the workers to terminate, without waiting for their acknowledgements: the worker closes its
+	// end of the channel right after replying, so the reply is usually lost and waiting for it costs
+	// the full survey deadline. The worker's exit is the acknowledgement that matters.
 	request := message.CreateTerminateWorkerRequest()
-	if results, err := container.messageBus.SendSurveyMessage(request); err != nil {
+	if _, err := container.messageBus.SendSurveyMessageExpecting(request, 0); err != nil {
 		logger.Errorf("failed to broadcast core termination signal %s", err)
-	} else {
-		for _, result := range results {
-			logger.Infof("Received worker termination result, %+v", result)
-		}
 	}
 
+	// Wait for the workers to exit, at most HardStopTimeout. This used to be a fixed sleep of
+	// HardStopTimeout, which delayed every agent stop (and so every reboot and shutdown) by 6 s
+	// even though the worker normally exits well under a second after the request.
+	if container.workerProvider.WaitForWorkersToExit(reboot.HardStopTimeout) {
+		logger.Infof("All workers exited")
+	}
+
+	// Close the channels only now: closing right after sending could drop the queued request.
 	container.messageBus.Stop()
-	sleep(reboot.HardStopTimeout)
 
 	// If agent parent is 0, force terminate and clean up all worker processes
 	if getPpid() == 0 {

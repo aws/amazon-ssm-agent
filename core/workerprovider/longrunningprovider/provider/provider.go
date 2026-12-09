@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/aws/amazon-ssm-agent/common/message"
 	"github.com/aws/amazon-ssm-agent/core/app/context"
@@ -31,6 +32,8 @@ type IProvider interface {
 	Start(map[string]*model.WorkerConfig, []*message.Message)
 	Monitor(map[string]*model.WorkerConfig, []*message.Message)
 	KillAllWorkerProcesses()
+	RunningWorkerProcessCount(map[string]*model.WorkerConfig) int
+	WaitForWorkersToExit(timeout time.Duration) bool
 }
 
 // WorkerProvider owns workerPool, it auto discovers the worker config and the running processes
@@ -168,8 +171,11 @@ func (w *WorkerProvider) discoverWorkers(configs map[string]*model.WorkerConfig,
 					worker.Name,
 					strconv.Itoa(process.Pid))
 
-				// Clean up process in case it was not terminated correctly
-				if err := w.exec.Kill(process.Pid); err != nil {
+				// Clean up process in case it was not terminated correctly. A child of this agent that
+				// has exited is already reaped: its pid may belong to another process by now.
+				if hasExited(process) {
+					logger.Debugf("Process %v for worker %s exited", process.Pid, worker.Name)
+				} else if err := w.exec.Kill(process.Pid); err != nil {
 					logger.Debugf("Failed to clean up process %v for worker %s, %s", process.Pid, worker.Name, err)
 				}
 				delete(worker.Processes, process.Pid)
@@ -185,6 +191,10 @@ func (w *WorkerProvider) KillAllWorkerProcesses() {
 
 	for _, worker := range w.workerPool {
 		for _, process := range worker.Processes {
+			if hasExited(process) {
+				delete(worker.Processes, process.Pid)
+				continue
+			}
 			if err := w.exec.Kill(process.Pid); err != nil {
 				logger.Warnf("Failed to terminate %s process (pid:%v), %s", worker.Name, process.Pid, err)
 				continue
@@ -193,6 +203,85 @@ func (w *WorkerProvider) KillAllWorkerProcesses() {
 			logger.Debugf("Worker %s process (pid:%v) terminated", worker.Name, process.Pid)
 		}
 	}
+}
+
+// hasExited reports whether process is a child of this agent that has exited (and been reaped).
+func hasExited(process *model.Process) bool {
+	if process.Exited == nil {
+		return false
+	}
+	select {
+	case <-process.Exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// workerExitPollInterval is how often WaitForWorkersToExit checks a worker this agent did not start
+// (one adopted from the process tree), for which no exit notification is available.
+const workerExitPollInterval = 20 * time.Millisecond
+
+// RunningWorkerProcessCount returns the number of running processes of the configured workers,
+// according to the process tree, or -1 if the process tree cannot be read.
+func (w *WorkerProvider) RunningWorkerProcessCount(configs map[string]*model.WorkerConfig) int {
+	processes, err := w.exec.Processes()
+	if err != nil {
+		w.context.Log().Debugf("failed to list processes: %v", err)
+		return -1
+	}
+
+	count := 0
+	for _, process := range processes {
+		if process.State == "Z" {
+			continue
+		}
+		for _, config := range configs {
+			if process.Executable == config.BinaryName {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+// WaitForWorkersToExit waits until every worker process in the pool has exited, or timeout has
+// passed. It returns true if they all exited. Workers this agent started are waited for by their
+// exit notification; others are polled.
+func (w *WorkerProvider) WaitForWorkersToExit(timeout time.Duration) bool {
+	logger := w.context.Log()
+	deadline := time.Now().Add(timeout)
+
+	for _, worker := range w.workerPool {
+		for _, process := range worker.Processes {
+			if process.Exited != nil {
+				timer := time.NewTimer(time.Until(deadline))
+				select {
+				case <-process.Exited:
+					timer.Stop()
+					logger.Debugf("Worker %s (pid:%v) exited", worker.Name, process.Pid)
+					continue
+				case <-timer.C:
+					logger.Warnf("Worker %s (pid:%v) still running after %v", worker.Name, process.Pid, timeout)
+					return false
+				}
+			}
+
+			for {
+				running, err := w.exec.IsPidRunning(process.Pid)
+				if err != nil || !running {
+					break
+				}
+				if !time.Now().Before(deadline) {
+					logger.Warnf("Worker %s (pid:%v) still running after %v", worker.Name, process.Pid, timeout)
+					return false
+				}
+				time.Sleep(workerExitPollInterval)
+			}
+		}
+	}
+	return true
 }
 
 func (w *WorkerProvider) terminateOrphanSsmAgentWorker() {

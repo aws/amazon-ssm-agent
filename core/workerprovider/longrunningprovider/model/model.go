@@ -33,6 +33,9 @@ type Worker struct {
 type Process struct {
 	Pid    int           `json:"pid"`
 	Status ProcessStatus `json:"status"`
+	// Exited is closed when the process exits. Only set for processes this agent started (its
+	// children); nil for processes discovered from the process tree.
+	Exited <-chan struct{} `json:"-"`
 }
 
 const (

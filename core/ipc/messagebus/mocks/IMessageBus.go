@@ -13,6 +13,29 @@ type IMessageBus struct {
 	mock.Mock
 }
 
+// SendSurveyMessageExpecting provides a mock function with given fields: survey, expected
+func (_m *IMessageBus) SendSurveyMessageExpecting(survey *message.Message, expected int) ([]*message.Message, error) {
+	ret := _m.Called(survey, expected)
+
+	var r0 []*message.Message
+	if rf, ok := ret.Get(0).(func(*message.Message, int) []*message.Message); ok {
+		r0 = rf(survey, expected)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*message.Message)
+		}
+	}
+
+	var r1 error
+	if rf, ok := ret.Get(1).(func(*message.Message, int) error); ok {
+		r1 = rf(survey, expected)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // SendSurveyMessage provides a mock function with given fields: survey
 func (_m *IMessageBus) SendSurveyMessage(survey *message.Message) ([]*message.Message, error) {
 	ret := _m.Called(survey)

@@ -16,12 +16,15 @@ package runcommand
 
 import (
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/amazon-ssm-agent/agent/contracts"
 	"github.com/aws/amazon-ssm-agent/agent/mocks/context"
 	mdsService "github.com/aws/amazon-ssm-agent/agent/runcommand/mds"
 	runcommandmock "github.com/aws/amazon-ssm-agent/agent/runcommand/mock"
+	"github.com/aws/amazon-ssm-agent/agent/sdkutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
@@ -174,4 +177,39 @@ func TestPollOnceWithGetMessagesReturnError(t *testing.T) {
 	// check expectations
 	tc.MdsMock.AssertExpectations(t)
 	assert.False(t, isMessageProcessed)
+}
+
+// A poll loop waiting between polls must return as soon as the module is stopped: stop() waits for
+// the loop, so the full 2-2.5 s wait used to delay every agent worker shutdown.
+func TestMessagePollLoop_StopEndsWaitBetweenPolls(t *testing.T) {
+	proc, tc := prepareTestPollOnce()
+	proc.name = "test"
+	proc.messagePollWaitGroup = &sync.WaitGroup{}
+	proc.stopPolling = make(chan struct{})
+	proc.processorStopPolicy = sdkutil.NewStopPolicy("test", stopPolicyErrorThreshold)
+
+	getMessageOutput := mdsService.GetMessagesOutput{
+		Destination:       &testDestination,
+		Messages:          make([]*mdsService.Message, 0),
+		MessagesRequestId: &testMessageId,
+	}
+	tc.MdsMock.On("GetMessages", mock.Anything, mock.AnythingOfType("string")).Return(&getMessageOutput, nil)
+	tc.MdsMock.On("Stop").Return()
+
+	done := make(chan struct{})
+	go func() {
+		proc.messagePollLoop()
+		close(done)
+	}()
+
+	time.Sleep(100 * time.Millisecond) // let the loop reach its wait
+	start := time.Now()
+	proc.stop()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("poll loop did not return after stop")
+	}
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
 }

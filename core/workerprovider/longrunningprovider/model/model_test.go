@@ -36,7 +36,7 @@ func TestWorker(t *testing.T) {
 	worker := Worker{
 		Name: "test",
 		Processes: map[int]*Process{
-			1: &Process{1, Active},
+			1: &Process{Pid: 1, Status: Active},
 		},
 	}
 

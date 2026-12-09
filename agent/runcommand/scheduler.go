@@ -88,8 +88,13 @@ func (s *RunCommandService) messagePollLoop() {
 	// Slow down a bit in case GetMessages returns
 	// without blocking, which may cause us to
 	// flood the service with requests.
+	// The wait ends early when the module is stopping: stop() waits for this loop to return.
 	if time.Since(pollStartTime) < 1*time.Second {
-		time.Sleep(time.Duration(2000+rand.Intn(500)) * time.Millisecond)
+		select {
+		case <-time.After(time.Duration(2000+rand.Intn(500)) * time.Millisecond):
+		case <-s.stopPolling:
+			return
+		}
 	}
 
 	// check if any other poll loop has started in the meantime
@@ -150,6 +155,15 @@ func (s *RunCommandService) stop() {
 	}
 	if s.sendReplyJob != nil {
 		s.sendReplyJob.Quit <- true
+	}
+
+	// Wake a poll loop that is waiting between polls
+	if s.stopPolling != nil {
+		select {
+		case <-s.stopPolling:
+		default:
+			close(s.stopPolling)
+		}
 	}
 
 	// Stop any ongoing calls

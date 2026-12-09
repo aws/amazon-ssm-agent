@@ -15,6 +15,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -71,10 +72,20 @@ func (exc *ProcessExecutor) Start(workerConfig *model.WorkerConfig) (*model.Proc
 		}, err
 	}
 
+	// Reap the child as soon as it exits, and tell anyone waiting for it. Without this an exited
+	// worker stays a zombie until the agent itself exits, and the only way to notice the exit is
+	// to poll the process table.
+	exited := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(exited)
+	}()
+
 	//TODO: support environment variable
 	return &model.Process{
 		Pid:    command.Process.Pid,
 		Status: model.Active,
+		Exited: exited,
 	}, nil
 }
 
@@ -110,7 +121,10 @@ func (exc *ProcessExecutor) Kill(pid int) error {
 	}
 
 	exc.log.Debugf("Found process %v, terminating", pid)
-	if err = osProcess.Kill(); err != nil {
+	if err = osProcess.Kill(); errors.Is(err, os.ErrProcessDone) {
+		// Already exited (and reaped, for workers this agent started): nothing to kill.
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("failed to kill process %v, %s", pid, err)
 	}
 
