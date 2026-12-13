@@ -16,12 +16,9 @@ package ssmclient
 
 import (
 	"context"
-	"fmt"
-
-	"github.com/aws/smithy-go/middleware"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 
 	"github.com/aws/amazon-ssm-agent/agent/appconfig"
 	"github.com/aws/amazon-ssm-agent/agent/log"
@@ -66,17 +63,9 @@ func NewV4ServiceWithCreds(log log.T, credentialsProvider aws.CredentialsProvide
 	awsConfig := utilAWSConfigWithEndpoint(log, appConfig, "ssm", region, endpoint)
 	awsConfig.Region = region
 	awsConfig.Credentials = credentialsProvider
-	awsConfig.APIOptions = append(awsConfig.APIOptions, func(stack *middleware.Stack) error {
-		return stack.Build.Add(
-			middleware.BuildMiddlewareFunc("AddUserAgent", func(ctx context.Context, in middleware.BuildInput, next middleware.BuildHandler) (middleware.BuildOutput, middleware.Metadata, error) {
-				req := in.Request.(*smithyhttp.Request)
-				userAgent := fmt.Sprintf("%s/%s", appConfig.Agent.Name, appConfig.Agent.Version)
-				req.Header.Add("User-Agent", userAgent)
-				return next.HandleBuild(ctx, in)
-			}),
-			middleware.After,
-		)
-	})
+	if appConfig.Agent.Name != "" {
+		awsConfig.APIOptions = append(awsConfig.APIOptions, awsmiddleware.AddUserAgentKeyValue(appConfig.Agent.Name, appConfig.Agent.Version))
+	}
 
 	return ssm.NewFromConfig(awsConfig)
 }
